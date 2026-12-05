@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0e14">
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" href="/icon-192.png">
+<title>Chain Breaker</title>
+<style>
+:root{--bg:#0b0e14;--card:#141925;--line:#222a3a;--tx:#e8ecf4;--mut:#8b95a9;--gold:#f0b90b;--up:#2ebd85;--dn:#f6465d}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.4 system-ui,sans-serif;padding:env(safe-area-inset-top) 12px calc(20px + env(safe-area-inset-bottom))}
+h1{font-size:18px;margin:14px 0;color:var(--gold);letter-spacing:.5px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1}
+button{background:#222a3a;color:var(--tx);border:0;border-radius:10px;padding:13px;font-size:15px;font-weight:600;min-width:90px}
+button.go{background:var(--up);color:#04130c}button.stop{background:var(--dn);color:#fff}button.gold{background:var(--gold);color:#241a00}
+button:disabled{opacity:.45}
+input,select{width:100%;background:#0e1320;color:var(--tx);border:1px solid var(--line);border-radius:10px;padding:12px;font-size:15px}
+label{display:block;color:var(--mut);font-size:12px;margin:8px 0 3px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.k{color:var(--mut);font-size:12px}.v{font-size:19px;font-weight:700}.up{color:var(--up)}.dn{color:var(--dn)}
+.pill{display:inline-block;padding:3px 10px;border-radius:99px;font-size:12px;font-weight:700;background:#222a3a}
+.pill.on{background:#12382a;color:var(--up)}.pill.off{background:#3a1820;color:var(--dn)}.pill.warn{background:#3a2f12;color:var(--gold)}
+table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:6px 4px;text-align:left;border-bottom:1px solid var(--line)}
+#log{font:12px/1.5 ui-monospace,monospace;color:var(--mut);max-height:220px;overflow:auto;white-space:pre-wrap;word-break:break-word}
+.err{color:var(--dn);font-size:13px;margin-top:6px;min-height:16px}
+details summary{cursor:pointer;color:var(--gold);font-weight:600}
+.hide{display:none}
+</style>
+</head>
+<body>
+<h1>⛓ CHAIN BREAKER <span style="color:var(--mut);font-weight:400;font-size:12px">XAUUSD 1-min scalper</span></h1>
+
+<div id="login" class="card hide">
+  <label>App password</label><input id="pw" type="password" autocomplete="current-password">
+  <div style="height:10px"></div><button class="gold" style="width:100%" id="loginBtn">Log in</button>
+  <div class="err" id="loginErr"></div>
+</div>
+
+<div id="app" class="hide">
+  <div class="card">
+    <div class="row" style="align-items:center;margin-bottom:10px">
+      <div><span id="stPill" class="pill">stopped</span> <span id="modePill" class="pill hide"></span></div>
+      <div style="text-align:right"><span id="connPill" class="pill hide"></span></div>
+    </div>
+    <label>Account</label>
+    <select id="mode"><option value="demo">DEMO account</option><option value="real">REAL account (live money)</option></select>
+    <div style="height:10px"></div>
+    <div class="row">
+      <button class="go" id="startBtn">▶ Start</button>
+      <button class="stop" id="stopBtn">■ Stop</button>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button id="closeBtn">Close all trades</button>
+      <button id="resumeBtn">Resume today</button>
+    </div>
+    <div class="err" id="err"></div>
+  </div>
+
+  <div class="card">
+    <div class="grid">
+      <div><div class="k">Equity</div><div class="v" id="equity">–</div></div>
+      <div><div class="k">Today P&amp;L</div><div class="v" id="dayPnL">–</div></div>
+      <div><div class="k">Gold bid / ask</div><div class="v" id="price">–</div></div>
+      <div><div class="k">Spread</div><div class="v" id="spread">–</div></div>
+      <div><div class="k">Trades today</div><div class="v" id="trades">–</div></div>
+      <div><div class="k">Losses in a row</div><div class="v" id="consec">–</div></div>
+    </div>
+    <div class="k" style="margin-top:10px">Bot status: <span id="halt" style="color:var(--tx)">–</span></div>
+    <div class="k">Last signal: <span id="sig" style="color:var(--tx)">–</span></div>
+  </div>
+
+  <div class="card"><div class="k" style="margin-bottom:6px">Open trades</div>
+    <table><thead><tr><th>Side</th><th>Lots</th><th>Open</th><th>SL</th><th>TP</th><th>P/L</th></tr></thead><tbody id="pos"></tbody></table>
+  </div>
+
+  <div class="card"><details><summary>Settings</summary>
+    <div id="settings"></div>
+    <div style="height:10px"></div><button class="gold" style="width:100%" id="saveBtn">Save settings</button>
+    <div class="err" id="cfgErr"></div></details>
+  </div>
+
+  <div class="card"><div class="k" style="margin-bottom:6px">Activity log</div><div id="log"></div></div>
+  <button style="width:100%" id="logoutBtn">Log out</button>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let token = localStorage.getItem('cb_token') || '', timer = null, cfgBuilt = false;
+const FIELDS = [
+  ['symbol','Symbol (Exness: XAUUSD, XAUUSDm, XAUUSDc...)','text'],
+  ['riskPct','Risk per trade (% of equity)'],['maxDailyLossPct','Max daily loss (%)'],['dailyTargetPct','Daily profit target (%, 0 = off)'],
+  ['maxConsecLoss','Pause after N losses in a row'],['maxTradesDay','Max trades per day'],['maxLot','Max lot size'],
+  ['maxSpread','Max spread ($)'],['slAtr','Stop loss = ATR x'],['rr','Reward : risk'],['maxHoldMin','Max minutes in a trade (0 = off)'],
+  ['startHourUtc','Trade from hour (UTC)'],['endHourUtc','Trade until hour (UTC)']
+];
+async function api(path, body) {
+  const r = await fetch('/api/' + path, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401 && path !== 'login') { showLogin(); throw new Error('Please log in'); }
+  if (!r.ok) throw new Error(j.error || 'Request failed');
+  return j;
+}
+function showLogin() { clearInterval(timer); token = ''; localStorage.removeItem('cb_token'); $('app').classList.add('hide'); $('login').classList.remove('hide'); }
+function showApp() { $('login').classList.add('hide'); $('app').classList.remove('hide'); poll(); timer = setInterval(poll, 2000); }
+function fmt(n, d = 2) { return n == null || isNaN(n) ? '–' : Number(n).toFixed(d); }
+function setPill(el, text, cls) { el.textContent = text; el.className = 'pill ' + cls; }
+function buildSettings(cfg) {
+  const box = $('settings'); box.textContent = '';
+  FIELDS.forEach(([k, label, type]) => {
+    const l = document.createElement('label'); l.textContent = label;
+    const i = document.createElement('input'); i.id = 'cfg_' + k; i.value = cfg[k]; if (!type) i.inputMode = 'decimal';
+    box.append(l, i);
+  });
+  cfgBuilt = true;
+}
+async function poll() {
+  try {
+    const s = await api('status');
+    if (!cfgBuilt) buildSettings(s.cfg);
+    const run = s.status === 'running';
+    setPill($('stPill'), s.status, run ? 'on' : s.status === 'error' ? 'off' : s.status === 'connecting' ? 'warn' : '');
+    const mp = $('modePill'); mp.classList.toggle('hide', !s.mode || s.status === 'stopped');
+    if (s.mode) setPill(mp, s.mode.toUpperCase(), s.mode === 'real' ? 'off' : 'warn');
+    const cp = $('connPill'); cp.classList.toggle('hide', !run);
+    if (run) setPill(cp, s.connected ? 'broker connected' : 'broker offline', s.connected ? 'on' : 'off');
+    $('startBtn').disabled = run || s.status === 'connecting'; $('stopBtn').disabled = !run && s.status !== 'connecting';
+    $('mode').querySelector('option[value=real]').disabled = !s.realEnabled || !s.hasReal;
+    $('equity').textContent = run ? fmt(s.equity) + ' ' + (s.currency || '') : '–';
+    const pnl = $('dayPnL'); pnl.textContent = run ? (s.dayPnL >= 0 ? '+' : '') + fmt(s.dayPnL) : '–'; pnl.className = 'v ' + (s.dayPnL > 0 ? 'up' : s.dayPnL < 0 ? 'dn' : '');
+    $('price').textContent = s.price ? fmt(s.price.bid) + ' / ' + fmt(s.price.ask) : '–';
+    $('spread').textContent = run ? fmt(s.spread) : '–';
+    $('trades').textContent = run ? s.trades : '–'; $('consec').textContent = run ? s.consec : '–';
+    $('halt').textContent = !run ? 'not running' : s.halted ? 'PAUSED: ' + s.haltReason : !s.inSession ? 'active, waiting for session hours' : s.bars < 110 ? 'warming up (' + s.bars + '/110 bars)' : 'ACTIVE, scanning';
+    $('sig').textContent = run ? s.lastSignal : '–';
+    const tb = $('pos'); tb.textContent = '';
+    (s.positions || []).forEach(p => {
+      const tr = document.createElement('tr');
+      [p.type, p.volume, fmt(p.open), fmt(p.sl), fmt(p.tp), fmt(p.profit)].forEach((v, i) => { const td = document.createElement('td'); td.textContent = v; if (i === 0) td.className = p.type === 'BUY' ? 'up' : 'dn'; if (i === 5) td.className = p.profit >= 0 ? 'up' : 'dn'; tr.appendChild(td); });
+      tb.appendChild(tr);
+    });
+    if (!(s.positions || []).length) { const tr = document.createElement('tr'), td = document.createElement('td'); td.colSpan = 6; td.className = 'k'; td.textContent = 'No open trades'; tr.appendChild(td); tb.appendChild(tr); }
+    $('log').textContent = (s.logs || []).map(l => l.t.slice(11, 19) + ' ' + l.msg).join('\n');
+    if (s.lastError && s.status === 'error') $('err').textContent = s.lastError;
+  } catch (e) { $('err').textContent = e.message; }
+}
+async function act(fn) { $('err').textContent = ''; try { await fn(); poll(); } catch (e) { $('err').textContent = e.message; } }
+$('loginBtn').onclick = async () => {
+  $('loginErr').textContent = '';
+  try { const r = await api('login', { password: $('pw').value }); token = r.token; localStorage.setItem('cb_token', token); $('pw').value = ''; showApp(); }
+  catch (e) { $('loginErr').textContent = e.message; }
+};
+$('pw').addEventListener('keydown', e => { if (e.key === 'Enter') $('loginBtn').click(); });
+$('startBtn').onclick = () => act(async () => {
+  const mode = $('mode').value; let confirm;
+  if (mode === 'real') { confirm = prompt('LIVE MONEY. The bot will place real trades.\nType REAL to continue:'); if (confirm !== 'REAL') throw new Error('Cancelled'); }
+  $('stPill').textContent = 'connecting'; await api('start', { mode, confirm });
+});
+$('stopBtn').onclick = () => act(async () => { const c = confirm('Also close open trades?\nOK = close them. Cancel = leave them (they keep their SL/TP).'); await api('stop', { closeTrades: c }); });
+$('closeBtn').onclick = () => act(async () => { if (confirm('Close ALL Chain Breaker trades now?')) await api('closeall', {}); });
+$('resumeBtn').onclick = () => act(async () => { if (confirm('Clear today\'s pause and let the bot trade again?')) await api('resume', {}); });
+$('saveBtn').onclick = async () => {
+  $('cfgErr').textContent = '';
+  const body = {}; FIELDS.forEach(([k]) => body[k] = $('cfg_' + k).value);
+  try { await api('config', body); $('cfgErr').style.color = 'var(--up)'; $('cfgErr').textContent = 'Saved'; } catch (e) { $('cfgErr').style.color = 'var(--dn)'; $('cfgErr').textContent = e.message; }
+};
+$('logoutBtn').onclick = showLogin;
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+token ? showApp() : showLogin();
+</script>
+</body>
+</html>
